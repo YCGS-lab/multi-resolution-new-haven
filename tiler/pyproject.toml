@@ -11,6 +11,9 @@ dependencies = [
     "pyyaml>=6",
     "cachetools>=6",
     "boto3",
+    "httpx>=0.28",
+    "pmtiles>=3.4",
+    "obstore>=0.6",
 ]
 
 [dependency-groups]

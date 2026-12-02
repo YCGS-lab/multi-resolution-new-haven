@@ -89,7 +89,7 @@ middleware are titiler's standard setup.
 ## EdgeMiddleware
 
 ::: code-group
-<<< @/../tiler/src/ycgs_titiler/main.py#edge-middleware [main.py#edge-middleware]
+<<< @/../tiler/src/ycgs_titiler/edge.py#edge-middleware [edge.py#edge-middleware]
 :::
 
 1. **Origin check.** CloudFront adds `X-Origin-Verify: <secret>` to every
