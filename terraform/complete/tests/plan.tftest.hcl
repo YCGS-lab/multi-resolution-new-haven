@@ -166,13 +166,20 @@ run "wiring" {
 
   # region wiring-asserts
   assert {
-    condition     = output.env.services.tiler == module.tiler.url
-    error_message = "The website's env.json must point services.tiler at the tiler"
+    condition     = output.env.services.api == module.tiler.url
+    error_message = "The website's env.json must point services.api at the tiler (its OGC API)"
   }
 
   assert {
-    condition     = output.env.services.titiler_cmr == "https://openveda.cloud/api/titiler-cmr" && output.env.cloud == "auto"
+    condition = alltrue([
+      for k, v in jsondecode(file("../../website/env.json")) : k == "services" || jsonencode(output.env[k]) == jsonencode(v)
+    ])
     error_message = "env.json must keep the repository's other settings"
+  }
+
+  assert {
+    condition     = module.tiler.deployments.noaa.router_function != null
+    error_message = "The website's API runs with a router in front of each regional tiler by default"
   }
 
   assert {

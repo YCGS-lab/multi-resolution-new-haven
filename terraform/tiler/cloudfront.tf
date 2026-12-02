@@ -23,9 +23,22 @@ locals {
   }
   shield_regions = { for k, r in local.origin_regions : k => lookup(local.shield_region_for, r, r) }
 
+  # OGC API (dispatcher): each product id starts with its dataset ("nisar-hh"),
+  # so /collections/{dataset}-* and /xyz/{dataset}-* go to the dataset's
+  # deployment; noaa (the default) serves the rest and /collections itself.
+  products     = yamldecode(file("${local.app_dir}/src/ycgs_titiler/ogc/products.yaml")).products
+  ogc_datasets = { for id, p in local.products : p.dataset => p.deployment... if p.deployment != "noaa" }
+  ogc_routes = var.ogc ? flatten([
+    for d, deps in local.ogc_datasets : [
+      { path = "/collections/${d}-*", origin = deps[0] },
+      { path = "/xyz/${d}-*", origin = deps[0] },
+    ]
+  ]) : []
+
   routes = concat(
     [{ path = "/cmr/*", origin = "nasa" }],
     [for id, ds in local.catalog.datasets : { path = "/datasets/${id}/*", origin = ds.deployment }],
+    local.ogc_routes,
   )
 
   cors_any = contains(var.cors_origins, "*")
@@ -85,6 +98,20 @@ data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
   name = "Managed-AllViewerExceptHostHeader"
 }
 # endregion cache-policy
+
+# Every product of a dataset prefix must live in one deployment, and no noaa
+# product may share a prefix with another deployment's (the routes above).
+resource "terraform_data" "ogc_routes_check" {
+  count = var.ogc ? 1 : 0
+  lifecycle {
+    precondition {
+      condition = alltrue([for d, deps in local.ogc_datasets : length(distinct(deps)) == 1]) && alltrue([
+        for id, p in local.products : p.deployment != "noaa" || !anytrue([for d in keys(local.ogc_datasets) : startswith(id, "${d}-")])
+      ]) && alltrue([for id, p in local.products : startswith(id, "${p.dataset}-")])
+      error_message = "products.yaml: product ids must start with their dataset, and a dataset prefix must map to one deployment."
+    }
+  }
+}
 
 resource "aws_cloudfront_distribution" "this" {
   #checkov:skip=CKV_AWS_305:API, not a website; / returns the landing JSON
