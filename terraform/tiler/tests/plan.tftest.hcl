@@ -317,6 +317,24 @@ run "cors_restricted_adds_origin_to_cache_key" {
     condition     = aws_cloudfront_cache_policy.titiler.parameters_in_cache_key_and_forwarded_to_origin[0].headers_config[0].header_behavior == "whitelist"
     error_message = "Origin must be in the cache key when CORS is restricted"
   }
+  assert {
+    condition     = length(aws_cloudfront_response_headers_policy.public_cors) == 0
+    error_message = "A restricted API's CORS headers come from the app (they vary by Origin)"
+  }
+}
+
+run "cors_public_headers_from_cloudfront" {
+  command = plan
+  variables {
+    cors_origins = ["*"]
+  }
+  assert {
+    condition = (
+      aws_cloudfront_cache_policy.titiler.parameters_in_cache_key_and_forwarded_to_origin[0].headers_config[0].header_behavior == "none"
+      && length(aws_cloudfront_response_headers_policy.public_cors) == 1
+    )
+    error_message = "A public API caches one copy per tile and gets its CORS headers from CloudFront (cached responses without Origin)"
+  }
 }
 
 run "single_api" {

@@ -304,6 +304,10 @@ class OGCMiddleware:
         except httpx.HTTPError as e:
             await _error(send, 502, f"{target.provider}: {type(e).__name__}")
             return
+        if target.provider == "pc" and r.status_code == 404 and b"No assets found" in r.content:
+            # Planetary Computer's mosaic has no scene under this tile: empty, as the tiler answers
+            await _respond(send, 204, {"cache-control": CACHE_EMPTY, "x-ycgs-provider": "pc"})
+            return
         ok = r.status_code == 200
         headers = {
             "content-type": r.headers.get("content-type", "application/octet-stream"),

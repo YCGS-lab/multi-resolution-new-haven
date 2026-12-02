@@ -68,6 +68,17 @@ def test_proxy_returns_the_upstream_bytes(client, monkeypatch):
     assert seen and "Ortho_2023" in seen[0]
 
 
+def test_pc_tile_without_scenes_is_empty(client, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/register"):
+            return httpx.Response(200, json={"id": "s1"})
+        return httpx.Response(404, json={"error": {"code": "ResourceNotFound", "message": "No assets found for tile"}})
+
+    monkeypatch.setattr(R, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    r = client.get("/xyz/naip-truecolor/15/9672/12312.png?upstream=proxy")
+    assert r.status_code == 204 and r.headers["x-ycgs-provider"] == "pc"
+
+
 def test_upstream_mode_default_from_env(client, monkeypatch):
     monkeypatch.setenv("YCGS_UPSTREAM_MODE", "proxy")
     monkeypatch.setattr(R, "_client", httpx.AsyncClient(transport=httpx.MockTransport(

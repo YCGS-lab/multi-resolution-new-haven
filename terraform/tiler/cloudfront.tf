@@ -94,6 +94,33 @@ resource "aws_cloudfront_cache_policy" "titiler" {
   }
 }
 
+# A public API (cors_origins = ["*"]) has no Origin in the cache key, so a
+# tile first cached for a request without Origin (curl, a script) would come
+# back to browsers without CORS headers: CloudFront adds them to every
+# response instead.
+resource "aws_cloudfront_response_headers_policy" "public_cors" {
+  count = local.cors_any ? 1 : 0
+  name  = "${var.name}-public-cors"
+
+  cors_config {
+    access_control_allow_credentials = false
+    origin_override                  = true
+    access_control_max_age_sec       = 86400
+    access_control_allow_origins {
+      items = ["*"]
+    }
+    access_control_allow_methods {
+      items = ["GET", "HEAD", "OPTIONS"]
+    }
+    access_control_allow_headers {
+      items = ["*"]
+    }
+    access_control_expose_headers {
+      items = ["x-ycgs-provider", "x-ycgs-datetime"]
+    }
+  }
+}
+
 data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
   name = "Managed-AllViewerExceptHostHeader"
 }
@@ -164,13 +191,14 @@ resource "aws_cloudfront_distribution" "this" {
 
   # region behaviors
   default_cache_behavior {
-    target_origin_id         = "noaa"
-    viewer_protocol_policy   = "redirect-to-https"
-    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
-    cached_methods           = ["GET", "HEAD"]
-    compress                 = true
-    cache_policy_id          = aws_cloudfront_cache_policy.titiler.id
-    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    target_origin_id           = "noaa"
+    viewer_protocol_policy     = "redirect-to-https"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+    cached_methods             = ["GET", "HEAD"]
+    compress                   = true
+    cache_policy_id            = aws_cloudfront_cache_policy.titiler.id
+    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    response_headers_policy_id = local.cors_any ? aws_cloudfront_response_headers_policy.public_cors[0].id : null
 
     function_association {
       event_type   = "viewer-request"
@@ -181,14 +209,15 @@ resource "aws_cloudfront_distribution" "this" {
   dynamic "ordered_cache_behavior" {
     for_each = local.routes
     content {
-      path_pattern             = ordered_cache_behavior.value.path
-      target_origin_id         = ordered_cache_behavior.value.origin
-      viewer_protocol_policy   = "redirect-to-https"
-      allowed_methods          = ["GET", "HEAD", "OPTIONS"]
-      cached_methods           = ["GET", "HEAD"]
-      compress                 = true
-      cache_policy_id          = aws_cloudfront_cache_policy.titiler.id
-      origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+      path_pattern               = ordered_cache_behavior.value.path
+      target_origin_id           = ordered_cache_behavior.value.origin
+      viewer_protocol_policy     = "redirect-to-https"
+      allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+      cached_methods             = ["GET", "HEAD"]
+      compress                   = true
+      cache_policy_id            = aws_cloudfront_cache_policy.titiler.id
+      origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+      response_headers_policy_id = local.cors_any ? aws_cloudfront_response_headers_policy.public_cors[0].id : null
 
       function_association {
         event_type   = "viewer-request"
