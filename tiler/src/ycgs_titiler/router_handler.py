@@ -10,6 +10,10 @@ render pay for the tiler's start-up.
 
 The package is a few tens of MB (Dockerfile target `zip`, router.zip) and
 starts in well under a second.
+
+Access is checked as in the tiler (edge.py): requests must carry CloudFront's
+X-Origin-Verify secret (YCGS_ORIGIN_VERIFY), which is passed on to the tiler,
+and CORS allows the website's origins (YCGS_CORS_ORIGINS).
 """
 
 from __future__ import annotations
@@ -28,8 +32,10 @@ from botocore.config import Config
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from mangum import Mangum
+from starlette.middleware.cors import CORSMiddleware
 from starlette.types import Receive, Scope, Send
 
+from .edge import EdgeMiddleware
 from .ogc import products as P
 from .ogc import router as R
 
@@ -52,7 +58,7 @@ def _event(scope: Scope) -> dict:
     for k, v in scope["headers"]:
         key = k.decode("latin-1").lower()
         if key in ("authorization", "content-length"):
-            continue  # checked already; the tiler is not public
+            continue  # the tiler is not public (X-Origin-Verify is passed on: the tiler checks it too)
         headers[key] = f"{headers[key]},{v.decode('latin-1')}" if key in headers else v.decode("latin-1")
     host = headers.get("x-ycgs-host") or headers.get("host", "")
     headers["x-ycgs-host"] = host  # URLs the tiler builds (TileJSON) point at the router's host
@@ -120,7 +126,12 @@ def create_app() -> FastAPI:
 
         hybrid = PMTilesSource(index)
     # Tiler-rendered OGC requests are rewritten to preset paths and fall through to invoke_tiler.
+    # Last added = outermost: Edge -> CORS -> OGC -> routes (as in the tiler, main.py).
     app.add_middleware(R.OGCMiddleware, hybrid=hybrid)
+    origins = os.environ.get("YCGS_CORS_ORIGINS", "*")
+    app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in origins.split(",")],
+                       allow_methods=["GET", "HEAD"], expose_headers=["x-ycgs-provider", "x-ycgs-datetime"])
+    app.add_middleware(EdgeMiddleware, secret=os.environ.get("YCGS_ORIGIN_VERIFY") or None)
     return app
 
 

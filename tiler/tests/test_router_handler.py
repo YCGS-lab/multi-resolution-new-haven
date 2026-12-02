@@ -67,3 +67,23 @@ def test_router_imports_nothing_heavy():
             "print(sorted(m for m in ('rasterio','xarray','numpy','pandas','titiler','rio_tiler') if m in sys.modules))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]"
+
+
+def test_router_checks_the_origin_secret(monkeypatch):
+    monkeypatch.setenv("YCGS_TILER_FUNCTION", "tiler-noaa:live")
+    monkeypatch.setenv("YCGS_ORIGIN_VERIFY", "s3cret")
+    monkeypatch.setenv("YCGS_CORS_ORIGINS", "https://site.example")
+    import ycgs_titiler.router_handler as rh
+
+    rh = importlib.reload(rh)
+    fake = FakeLambda()
+    monkeypatch.setattr(rh, "_lambda", fake)
+    c = TestClient(rh.app, follow_redirects=False)
+    assert c.get("/collections").status_code == 403
+    r = c.get("/collections", headers={"x-origin-verify": "s3cret", "origin": "https://site.example"})
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "https://site.example"
+    c.get("/xyz/goes-lst/5/9/11.png", headers={"x-origin-verify": "s3cret"})
+    assert fake.events[-1][1]["headers"]["x-origin-verify"] == "s3cret"  # the tiler checks it too
+    monkeypatch.delenv("YCGS_ORIGIN_VERIFY")
+    monkeypatch.delenv("YCGS_CORS_ORIGINS")
+    importlib.reload(rh)
