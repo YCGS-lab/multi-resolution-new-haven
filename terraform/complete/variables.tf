@@ -40,8 +40,14 @@ variable "extra_tags" {
   default     = {}
 }
 
+variable "tiler_cors_origins" {
+  description = "CORS origins of the tiler's API: [\"*\"] (default) makes it public, any site may use it; null allows only the website and extra_cors_origins. Authentication, if needed later: docs/tiler/single-api.md."
+  type        = list(string)
+  default     = ["*"]
+}
+
 variable "extra_cors_origins" {
-  description = "Origins allowed to call the tiler besides the website, e.g. a local copy of the site for testing."
+  description = "Origins allowed to call the place search (and the tiler, with tiler_cors_origins = null) besides the website, e.g. a local copy of the site for testing."
   type        = list(string)
   default     = []
 }

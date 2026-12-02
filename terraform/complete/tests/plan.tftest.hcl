@@ -183,8 +183,8 @@ run "wiring" {
   }
 
   assert {
-    condition     = jsonencode(module.tiler.cors_origins) == jsonencode(["https://dmock.cloudfront.net", "http://localhost:8000"])
-    error_message = "The tiler must allow the website's origin (and the extra ones)"
+    condition     = jsonencode(module.tiler.cors_origins) == jsonencode(["*"])
+    error_message = "The tiler's API is public by default (any origin)"
   }
 
   assert {
@@ -215,5 +215,20 @@ run "no_places" {
   assert {
     condition     = output.env.services.places == null && length(module.places) == 0
     error_message = "places = false: no place search, and env.json says so"
+  }
+}
+
+run "tiler_restricted" {
+  command = plan
+
+  variables {
+    name               = "ycgs-complete"
+    extra_cors_origins = ["http://localhost:8000"]
+    tiler_cors_origins = null
+  }
+
+  assert {
+    condition     = jsonencode(module.tiler.cors_origins) == jsonencode(["https://dmock.cloudfront.net", "http://localhost:8000"])
+    error_message = "tiler_cors_origins = null restricts the tiler to the website's origin (and the extra ones)"
   }
 }

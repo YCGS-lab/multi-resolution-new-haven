@@ -3,6 +3,8 @@
     python -m ycgs_titiler.pmtiles_build build --product landsat-truecolor \\
         --bbox -73.05,41.2,-72.75,41.45 --zooms 7-11 --out landsat.pmtiles
     python -m ycgs_titiler.pmtiles_build sample --out-dir out/      # every product, the benchmark sample
+    python -m ycgs_titiler.pmtiles_build sites --product P --plan '[{"site": "new-haven", "bbox": [...],
+        "zooms": [12, 18], "datetime": "2023"}, ...]' --out-dir out/  # places (scripts/pmtiles/sites.yaml)
     python -m ycgs_titiler.pmtiles_build index --bucket B [--prefix P]   # index.json for the hybrid
 
 Tiles are 512 x 512 Web Mercator tiles, rendered server side exactly as the
@@ -71,6 +73,28 @@ def tiles_for(bbox: tuple[float, float, float, float], zooms: range) -> list[tup
         x1, y0 = lonlat_tile(bbox[2], bbox[3], z)
         out += [(z, x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
     return sorted(out, key=lambda t: zxy_to_tileid(*t))
+
+
+def view_tiles(bbox: tuple[float, float, float, float], zooms: range,
+               view: tuple[int, int] = (1400, 900)) -> list[tuple[int, int, int]]:
+    """Tiles of a place at each zoom: its bbox, or at least a `view` (pixels) centered on it, as a map opened
+    on the place shows it."""
+    out = []
+    for z in zooms:
+        n = 2**z
+        (x0, y1), (x1, y0) = (_frac_tile(bbox[0], bbox[1], z), _frac_tile(bbox[2], bbox[3], z))
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        hw, hh = view[0] / 2 / 512, view[1] / 2 / 512
+        xs = range(max(0, math.floor(min(x0, cx - hw))), min(n - 1, math.floor(max(x1, cx + hw))) + 1)
+        ys = range(max(0, math.floor(min(y0, cy - hh))), min(n - 1, math.floor(max(y1, cy + hh))) + 1)
+        out += [(z, x, y) for x in xs for y in ys]
+    return sorted(out, key=lambda t: zxy_to_tileid(*t))
+
+
+def _frac_tile(lon: float, lat: float, z: int) -> tuple[float, float]:
+    n = 2**z
+    s = math.sin(math.radians(max(min(lat, 85.0511), -85.0511)))
+    return (lon + 180) / 360 * n, (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n
 
 
 def tile_count(bbox, zooms: range) -> int:
@@ -359,8 +383,9 @@ def write_index(bucket: str, prefix: str) -> dict:
     entries: dict[str, list] = defaultdict(list)
     for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
         for obj in page.get("Contents", []):
-            # The benchmark samples only (<product>/<time step>.webp.pmtiles), not other builds or formats.
-            if not re.search(r"/(\d{8}T\d{4}|static)\.webp\.pmtiles$", obj["Key"]):
+            # The benchmark samples (<product>/<time step>.webp.pmtiles) and places
+            # (<product>/<place>-<time step>.webp.pmtiles), not other builds or formats.
+            if not re.search(r"/(?:[a-z0-9-]+-)?(\d{8}T\d{4}|static)\.webp\.pmtiles$", obj["Key"]):
                 continue
             head = s3.get_object(Bucket=bucket, Key=obj["Key"], Range="bytes=0-16383")["Body"].read()
             h = deserialize_header(head[:127])
@@ -433,7 +458,11 @@ async def amain() -> None:
     s.add_argument("--datetime", help="time step of the sample (default: each product's representative time)")
     s.add_argument("--partial", action="store_true",
                    help="leave out the finest zoom level (a hybrid then renders those tiles: partial coverage)")
-    for x in (b, s):
+    st = sub.add_parser("sites")
+    st.add_argument("--product", required=True)
+    st.add_argument("--plan", required=True, help="JSON list of {site, bbox, zooms: [lo, hi], datetime}")
+    st.add_argument("--out-dir", required=True)
+    for x in (b, s, st):
         x.add_argument("--format", choices=["webp", "png"], default="webp")
         x.add_argument("--landsat-source", choices=["pc", "aws"], default="pc")
         x.add_argument("--concurrency", type=int, default=int(os.environ.get("CONCURRENCY", "16")))
@@ -454,6 +483,15 @@ async def amain() -> None:
     if a.cmd == "build":
         lo, hi = (int(v) for v in a.zooms.split("-"))
         jobs = [(a.product, tuple(float(v) for v in a.bbox.split(",")), range(lo, hi + 1), Path(a.out), a.datetime)]
+    elif a.cmd == "sites":
+        p = P.get(a.product)
+        jobs = []
+        for e in json.loads(a.plan):
+            per = P.period(p, e.get("datetime"))
+            stamp = per.start.strftime("%Y%m%dT%H%M") if per else "static"
+            tiles = view_tiles(tuple(e["bbox"]), range(e["zooms"][0], e["zooms"][1] + 1))
+            jobs.append((p.id, None, None, Path(a.out_dir) / p.id / f"{e['site']}-{stamp}.{a.format}.pmtiles",
+                         e.get("datetime"), tiles))
     else:
         pids = list(P.products()) if a.products == "all" else a.products.split(",")
         jobs = []

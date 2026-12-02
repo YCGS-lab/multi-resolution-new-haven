@@ -13,7 +13,7 @@ starts in well under a second.
 
 Access is checked as in the tiler (edge.py): requests must carry CloudFront's
 X-Origin-Verify secret (YCGS_ORIGIN_VERIFY), which is passed on to the tiler,
-and CORS allows the website's origins (YCGS_CORS_ORIGINS).
+and CORS allows YCGS_CORS_ORIGINS (`*`: the public API).
 """
 
 from __future__ import annotations

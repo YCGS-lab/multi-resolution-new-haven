@@ -9,8 +9,10 @@
 #     services.places = the place search's (and the repository's other
 #     settings from website/env.json), so the maps and the search box work
 #     as deployed;
-#   - the tiler and the place search only allow the website's origin (plus
-#     extra_cors_origins, e.g. a local copy of the site) in CORS.
+#   - the tiler's API is public (tiler_cors_origins, default "*": any site
+#     may draw its maps; CloudFront still keeps callers off API Gateway with
+#     its origin secret); the place search only allows the website's origin
+#     (plus extra_cors_origins, e.g. a local copy of the site) in CORS.
 #
 # The tiler's providers (aws, aws.nasa, aws.noaa, aws.ecmwf) come from the
 # caller, whose default_tags tag its resources; the site module configures
@@ -77,7 +79,7 @@ module "tiler" {
 
   name         = "${var.name}-tiler"
   price_class  = var.price_class
-  cors_origins = local.cors_origins
+  cors_origins = var.tiler_cors_origins != null ? var.tiler_cors_origins : local.cors_origins
 
   lambda_memory          = var.tiler_lambda_memory
   reserved_concurrency   = var.tiler_reserved_concurrency
