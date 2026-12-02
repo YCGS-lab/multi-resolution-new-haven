@@ -346,17 +346,20 @@ async def build(pid: str, bbox, zooms: range, out: Path, fmt: str, when: str | N
                 rep.tiles_by_zoom[t[0]] = rep.tiles_by_zoom.get(t[0], 0) + 1
                 rep.bytes_by_zoom[t[0]] = rep.bytes_by_zoom.get(t[0], 0) + len(data)
         e7 = lambda v: int(v * 1e7)
-        w.finalize(
-            {
-                "tile_type": TileType.WEBP if fmt == "webp" else TileType.PNG,
-                "tile_compression": Compression.NONE,
-                "min_zoom": zooms.start, "max_zoom": zooms.stop - 1,
-                "min_lon_e7": e7(bbox[0]), "min_lat_e7": e7(bbox[1]), "max_lon_e7": e7(bbox[2]), "max_lat_e7": e7(bbox[3]),
-                "center_zoom": zooms.stop - 1,
-                "center_lon_e7": e7((bbox[0] + bbox[2]) / 2), "center_lat_e7": e7((bbox[1] + bbox[3]) / 2),
-            },
-            {"name": p.title, "product": pid, "datetime": rep.datetime, "renderer": name, "tile_size": 512},
-        )
+        if rep.tiles_written == 0:  # nothing rendered (no data, or every tile failed): no archive
+            f.truncate(0)
+        else:
+            w.finalize(
+                {
+                    "tile_type": TileType.WEBP if fmt == "webp" else TileType.PNG,
+                    "tile_compression": Compression.NONE,
+                    "min_zoom": zooms.start, "max_zoom": zooms.stop - 1,
+                    "min_lon_e7": e7(bbox[0]), "min_lat_e7": e7(bbox[1]), "max_lon_e7": e7(bbox[2]), "max_lat_e7": e7(bbox[3]),
+                    "center_zoom": zooms.stop - 1,
+                    "center_lon_e7": e7((bbox[0] + bbox[2]) / 2), "center_lat_e7": e7((bbox[1] + bbox[3]) / 2),
+                },
+                {"name": p.title, "product": pid, "datetime": rep.datetime, "renderer": name, "tile_size": 512},
+            )
     rep.wall_s = time.perf_counter() - t0
     rep.cpu_s = _cpu_s() - c0
     rep.peak_rss_mb = _peak_rss_mb()
@@ -515,11 +518,15 @@ async def amain() -> None:
               f"{rep.peak_rss_mb:6.0f} MB rss  errors {rep.errors}  [{rep.renderer}]", flush=True)
         if rep.error_samples:
             print("   ", *rep.error_samples, sep="\n    ")
+        if not rep.tiles_written:
+            out.unlink(missing_ok=True)
+            print("    no tiles: no archive", flush=True)
         if a.upload:
             dest = upload_prefix(pid, a.upload)
-            _upload(out, dest + out.name)
+            if out.exists():
+                _upload(out, dest + out.name)
+                print(f"    -> {dest}{out.name}", flush=True)
             _upload(metrics, dest + metrics.name)
-            print(f"    -> {dest}{out.name}", flush=True)
 
 
 def main() -> None:
