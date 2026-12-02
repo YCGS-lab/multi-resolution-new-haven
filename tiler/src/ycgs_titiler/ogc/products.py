@@ -253,12 +253,20 @@ def tiler_datetime(p: Product, per: Period | None) -> str | None:
     return iso(per.start)
 
 
+def _combine_all(params: dict, pixel_selection: str | None) -> None:
+    """A window's median or mean needs every image: the mosaic must not stop once the tile is
+    covered (titiler's default), as Bowerbird's browser requested before the single API."""
+    if pixel_selection and pixel_selection != "first":
+        params.update(exitwhenfull="false", skipcovered="false")
+
+
 def tiler_target(p: Product, cfg: dict, per: Period | None, kind: str, where: str, fmt: str,
                  opts: Options = NO_OPTIONS) -> Target:
     base = f"/datasets/{cfg['preset']}/{cfg['render']}"
     params: dict[str, Any] = dict(cfg.get("params") or {})
     if opts.pixel_selection and cfg.get("pixel_selection"):
         params["pixel_selection"] = opts.pixel_selection
+        _combine_all(params, opts.pixel_selection)
     if (t := tiler_datetime(p, per)) is not None:
         params["datetime"] = t
     if kind == "tile":
@@ -326,6 +334,7 @@ def pc_target(cfg: dict, search_id: str, z: int, x: int, y: int, fmt: str, opts:
     params.update(cfg.get("params") or {})
     if opts.pixel_selection:
         params["pixel_selection"] = opts.pixel_selection
+        _combine_all(params, opts.pixel_selection)
     url = f"{catalog()['pc_api']}/mosaic/{search_id}/tiles/WebMercatorQuad/{z}/{x}/{y}@2x.{fmt}?{urlencode(_qs(params))}"
     return Target("pc", url=url)
 

@@ -186,12 +186,16 @@ def test_window_options(client, monkeypatch):
     monkeypatch.setattr(R, "pc_search", lambda body: bodies.append(body) or "search123")
     loc = client.get("/xyz/landsat-truecolor/12/1218/1531.png?datetime=2024-06-01T00:00:00Z/2024-09-01T00:00:00Z"
                      "&pixel_selection=median&max_cloud_cover=35").headers["location"]
-    assert parse_qs(urlparse(loc).query)["pixel_selection"] == ["median"]
+    q = parse_qs(urlparse(loc).query)
+    assert q["pixel_selection"] == ["median"]
+    assert q["exitwhenfull"] == ["false"] and q["skipcovered"] == ["false"]  # every image of the window
     assert '"eo:cloud_cover"}, 35.0]' in bodies[-1] and "2024-06-01T00:00:00Z" in bodies[-1]
     assert client.get("/xyz/landsat-truecolor/12/1218/1531.png?pixel_selection=max").status_code == 400
     assert client.get("/xyz/landsat-truecolor/12/1218/1531.png?max_cloud_cover=x").status_code == 400
     t = R.resolve("nisar-hh", "tile", 12, 1218, 1531, {"datetime": "2026-07-01/2026-07-20", "pixel_selection": "mean"})
-    assert ("pixel_selection", "mean") in t.params
+    assert ("pixel_selection", "mean") in t.params and ("exitwhenfull", "false") in t.params
+    t = R.resolve("nisar-hh", "tile", 12, 1218, 1531, {"datetime": "2026-07-01/2026-07-20", "pixel_selection": "first"})
+    assert "exitwhenfull" not in dict(t.params)
     t = R.resolve("era5-t2m", "tile", 3, 2, 2, {"pixel_selection": "mean"})
     assert "pixel_selection" not in dict(t.params)  # only presets that take it
 
