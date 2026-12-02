@@ -89,6 +89,7 @@ export default withMermaid(
           text: "Tiler (titiler on AWS)",
           items: [
             { text: "Overview", link: "/tiler/" },
+            { text: "One API for every map", link: "/tiler/single-api" },
             { text: "Catalog (datasets.yaml)", link: "/tiler/catalog" },
             { text: "Time resolution", link: "/tiler/time" },
             { text: "Request rewriting", link: "/tiler/requests" },
@@ -131,6 +132,7 @@ export default withMermaid(
             { text: "Migration report (PR write-up)", link: "/deck-gl-raster" },
             { text: "Benchmark results (2026-10-10)", link: "/benchmarks/2026-10-10" },
             { text: "Benchmark results: v0.7 vs v0.8", link: "/benchmarks/2026-11-04" },
+            { text: "Benchmark results: one API", link: "/benchmarks/2026-12-02" },
           ],
         },
       ],
