@@ -62,6 +62,10 @@ class Product:
         return self.raw.get("time") or {}
 
     @property
+    def tile_size(self) -> int:
+        return self.raw.get("tile_size", TILE)
+
+    @property
     def providers(self) -> dict[str, dict[str, Any]]:
         return self.raw["providers"]
 
@@ -187,6 +191,50 @@ class Target:
     url: str | None = None  # outside service
     path: str | None = None  # this app (tiler presets)
     params: tuple[tuple[str, str], ...] = ()
+    upstream: str | None = None  # redirect | proxy, when the provider fixes it
+
+
+PIXEL_SELECTIONS = ("first", "median", "mean")
+
+
+@dataclass(frozen=True)
+class Options:
+    """Request options besides the time: how a window's scenes are combined (`pixel_selection`), the
+    maximum cloud cover of the scenes (`max_cloud_cover`, products whose provider filters on it) and the
+    user's key for providers that need one (`api_key`)."""
+
+    pixel_selection: str | None = None
+    max_cloud_cover: float | None = None
+    api_key: str | None = None
+
+    @classmethod
+    def from_query(cls, query: dict[str, str]) -> Options:
+        px = query.get("pixel_selection") or None
+        if px is not None and px not in PIXEL_SELECTIONS:
+            raise ProductError(400, f"pixel_selection must be one of {', '.join(PIXEL_SELECTIONS)}")
+        cc = query.get("max_cloud_cover") or None
+        try:
+            cc = float(cc) if cc is not None else None
+        except ValueError:
+            raise ProductError(400, "max_cloud_cover must be a number") from None
+        if cc is not None and not 0 <= cc <= 100:
+            raise ProductError(400, "max_cloud_cover must be 0..100")
+        return cls(px, cc, query.get("api_key") or None)
+
+
+NO_OPTIONS = Options()
+
+
+def variant(p: Product, cfg: dict, per: Period | None) -> dict:
+    """A provider's settings for the requested time step: `variants` keyed by year (one service per
+    survey, e.g. Connecticut orthoimagery) override the provider's own."""
+    variants = cfg.get("variants")
+    if not variants:
+        return cfg
+    key = str(per.start.year) if per is not None else str(p.time.get("default"))
+    if key not in variants:
+        raise ProductError(404, f"{p.id}: no data for {key} (one of {', '.join(variants)})")
+    return {**{k: v for k, v in cfg.items() if k != "variants"}, **variants[key]}
 
 
 def _qs(params: dict[str, Any]) -> list[tuple[str, str]]:
@@ -205,9 +253,12 @@ def tiler_datetime(p: Product, per: Period | None) -> str | None:
     return iso(per.start)
 
 
-def tiler_target(p: Product, cfg: dict, per: Period | None, kind: str, where: str, fmt: str) -> Target:
+def tiler_target(p: Product, cfg: dict, per: Period | None, kind: str, where: str, fmt: str,
+                 opts: Options = NO_OPTIONS) -> Target:
     base = f"/datasets/{cfg['preset']}/{cfg['render']}"
     params: dict[str, Any] = dict(cfg.get("params") or {})
+    if opts.pixel_selection and cfg.get("pixel_selection"):
+        params["pixel_selection"] = opts.pixel_selection
     if (t := tiler_datetime(p, per)) is not None:
         params["datetime"] = t
     if kind == "tile":
@@ -253,12 +304,14 @@ def gibs_target(cfg: dict, per: Period | None, bbox, width: int, height: int) ->
     return Target("gibs", url=f"{catalog()['gibs_wms']}?{urlencode(params)}")
 
 
-def pc_search_body(cfg: dict, per: Period | None) -> dict:
+def pc_search_body(cfg: dict, per: Period | None, opts: Options = NO_OPTIONS) -> dict:
     args: list[Any] = []
     if per is not None:
         args.append({"op": "anyinteracts", "args": [{"property": "datetime"}, {"interval": [iso(per.start), iso(per.end)]}]})
     args += cfg.get("query") or []
     for prop, limit in (cfg.get("filters") or {}).items():
+        if prop == "eo:cloud_cover" and opts.max_cloud_cover is not None:
+            limit = opts.max_cloud_cover
         args.append({"op": "<=", "args": [{"property": prop}, limit]})
     body: dict[str, Any] = {"collections": [cfg["collection"]], "sortby": [{"field": "datetime", "direction": "desc"}]}
     if args:
@@ -266,13 +319,29 @@ def pc_search_body(cfg: dict, per: Period | None) -> dict:
     return body
 
 
-def pc_target(cfg: dict, search_id: str, z: int, x: int, y: int, fmt: str) -> Target:
+def pc_target(cfg: dict, search_id: str, z: int, x: int, y: int, fmt: str, opts: Options = NO_OPTIONS) -> Target:
     params: dict[str, Any] = {"assets": cfg["assets"], "collection": cfg["collection"], "pixel_selection": "first"}
     if cfg.get("nodata") is not None:
         params["nodata"] = cfg["nodata"]
     params.update(cfg.get("params") or {})
+    if opts.pixel_selection:
+        params["pixel_selection"] = opts.pixel_selection
     url = f"{catalog()['pc_api']}/mosaic/{search_id}/tiles/WebMercatorQuad/{z}/{x}/{y}@2x.{fmt}?{urlencode(_qs(params))}"
     return Target("pc", url=url)
+
+
+def xyz_target(p: Product, cfg: dict, per: Period | None, z: int, x: int, y: int, opts: Options) -> Target:
+    """A tile of an XYZ tile service (basemaps, Planet): `{z}/{x}/{y}`, `{year}`/`{month}` of the time step,
+    and the user's key as `credential` (a query parameter) where the service needs one."""
+    fields = {"z": z, "x": x, "y": y}
+    if per is not None:
+        fields.update(year=f"{per.start.year:04d}", month=f"{per.start.month:02d}")
+    url = cfg["url"].format(**fields)
+    if cred := cfg.get("credential"):
+        if not opts.api_key:
+            raise ProductError(401, f"{p.id} needs the user's key (api_key)")
+        url += ("&" if "?" in url else "?") + urlencode({cred: opts.api_key})
+    return Target("xyz", url=url, upstream=cfg.get("upstream"))
 
 
 # endregion providers

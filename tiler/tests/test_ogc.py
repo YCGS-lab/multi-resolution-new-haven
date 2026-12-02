@@ -29,10 +29,11 @@ def test_collections_list_every_product(client):
     r = client.get("/collections")
     assert r.status_code == 200
     ids = {c["id"] for c in r.json()["collections"]}
-    assert len(ids) == 26
+    assert len(ids) == 30
     assert {"landsat-truecolor", "naip-cir", "3dep-hillshade", "era5-t2m", "viirs-nightlights"} <= ids
     c = client.get("/collections/smap-rootzone").json()
-    assert c["deployment"] == "nasa" and c["providers"] == ["gibs", "tiler"]
+    assert c["deployment"] == "nasa" and c["providers"] == ["tiler", "gibs"] and c["tileSize"] == 512
+    assert client.get("/collections/streetmap-osm").json()["tileSize"] == 256
     assert client.get("/collections/nope").status_code == 404
 
 
@@ -71,8 +72,8 @@ def test_upstream_mode_default_from_env(client, monkeypatch):
     monkeypatch.setenv("YCGS_UPSTREAM_MODE", "proxy")
     monkeypatch.setattr(R, "_client", httpx.AsyncClient(transport=httpx.MockTransport(
         lambda req: httpx.Response(200, content=PNG, headers={"content-type": "image/png"}))))
-    assert client.get("/xyz/smap-rootzone/3/2/2.png").status_code == 200
-    assert client.get("/xyz/smap-rootzone/3/2/2.png?upstream=redirect").status_code == 302
+    assert client.get("/xyz/smap-rootzone/3/2/2.png?provider=gibs").status_code == 200
+    assert client.get("/xyz/smap-rootzone/3/2/2.png?provider=gibs&upstream=redirect").status_code == 302
 
 
 def test_tiler_products_only_in_their_region(client, monkeypatch):
@@ -80,7 +81,7 @@ def test_tiler_products_only_in_their_region(client, monkeypatch):
     r = client.get("/xyz/viirs-nightlights/8/75/94.png")
     assert r.status_code == 421 and "nasa" in r.json()["detail"]
     # outside providers work from any region
-    assert client.get("/xyz/smap-rootzone/3/2/2.png").status_code == 302
+    assert client.get("/xyz/smap-rootzone/3/2/2.png?provider=gibs").status_code == 302
 
 
 def test_tiler_target_is_the_preset_tile():
@@ -141,3 +142,60 @@ def test_pc_search_ids_are_renewed(monkeypatch):
     assert R.pc_search('{"a": 1}') == "id1"
     t[0] += R.PC_SEARCH_TTL_S
     assert R.pc_search('{"a": 1}') == "id2"
+
+
+def test_basemaps_always_redirect(client):
+    r = client.get("/xyz/streetmap-esri/12/1218/1531.png?upstream=proxy")
+    assert r.status_code == 302
+    assert r.headers["location"] == (
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/12/1531/1218")
+
+
+def test_planet_needs_the_users_key(client):
+    assert client.get("/xyz/planet-truecolor/10/301/385.png?datetime=2026-07").status_code == 401
+    r = client.get("/xyz/planet-truecolor/10/301/385.png?datetime=2026-07&api_key=abc")
+    assert r.status_code == 302
+    assert r.headers["location"] == ("https://tiles.planet.com/basemaps/v1/planet-tiles/global_monthly_2026_07_mosaic"
+                                     "/gmap/10/301/385.png?api_key=abc")
+
+
+def test_year_variants_pick_the_service(client):
+    loc = client.get("/xyz/ct-ortho-truecolor/14/4867/6127.png?datetime=1934").headers["location"]
+    assert "/Mosaic_1934_MAGIC/ImageServer/exportImage" in loc and "bandIds" not in loc
+    loc = client.get("/xyz/ct-ortho-cir/14/4867/6127.png?datetime=2016").headers["location"]
+    assert "/Ortho_2016/ImageServer/exportImage" in loc and parse_qs(urlparse(loc).query)["bandIds"] == ["3,0,1"]
+    loc = client.get("/xyz/ct-lidar-hillshade/14/4867/6127.png?datetime=2016").headers["location"]
+    assert "/Statewide2016/ImageServer" in loc
+    r = client.get("/xyz/ct-ortho-cir/14/4867/6127.png?datetime=1990")
+    assert r.status_code == 404 and "1990" in r.json()["detail"]
+
+
+def test_window_options(client, monkeypatch):
+    bodies = []
+    monkeypatch.setattr(R, "pc_search", lambda body: bodies.append(body) or "search123")
+    loc = client.get("/xyz/landsat-truecolor/12/1218/1531.png?datetime=2024-06-01T00:00:00Z/2024-09-01T00:00:00Z"
+                     "&pixel_selection=median&max_cloud_cover=35").headers["location"]
+    assert parse_qs(urlparse(loc).query)["pixel_selection"] == ["median"]
+    assert '"eo:cloud_cover"}, 35.0]' in bodies[-1] and "2024-06-01T00:00:00Z" in bodies[-1]
+    assert client.get("/xyz/landsat-truecolor/12/1218/1531.png?pixel_selection=max").status_code == 400
+    assert client.get("/xyz/landsat-truecolor/12/1218/1531.png?max_cloud_cover=x").status_code == 400
+    t = R.resolve("nisar-hh", "tile", 12, 1218, 1531, {"datetime": "2026-07-01/2026-07-20", "pixel_selection": "mean"})
+    assert ("pixel_selection", "mean") in t.params
+    t = R.resolve("era5-t2m", "tile", 3, 2, 2, {"pixel_selection": "mean"})
+    assert "pixel_selection" not in dict(t.params)  # only presets that take it
+
+
+def test_times_are_the_presets(client, monkeypatch):
+    assert client.get("/collections/landsat-truecolor/times").status_code == 404
+    t = R.times_target("era5-t2m", {"start": "2026-07-01", "end": "2026-07-02", "x": "1"})
+    assert t.path == "/datasets/era5-land-t2m/times" and dict(t.params) == {"start": "2026-07-01", "end": "2026-07-02"}
+    monkeypatch.setenv("YCGS_DEPLOYMENT", "noaa")
+    assert client.get("/collections/era5-t2m/times").status_code == 421
+
+
+def test_pmtiles_only_for_default_options():
+    assert R.hybrid_applies("landsat-truecolor", {"datetime": "2024-08-27"})
+    assert R.hybrid_applies("landsat-truecolor", {"max_cloud_cover": "20"})
+    assert not R.hybrid_applies("landsat-truecolor", {"max_cloud_cover": "50"})
+    assert not R.hybrid_applies("landsat-truecolor", {"pixel_selection": "median"})
+    assert not R.hybrid_applies("smap-rootzone", {"provider": "gibs"})

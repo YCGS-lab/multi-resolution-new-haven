@@ -7,9 +7,14 @@
     /collections/{id}/map/tiles/WebMercatorQuad/{z}/{row}/{col}
     /xyz/{id}/{z}/{x}/{y}.png                       XYZ (512-pixel tiles)
 
+    /collections/{id}/times?start&end               time steps of a tiler-rendered product
+
 Query parameters: `datetime` (OGC; default: the product's representative
 time), `provider` (default: the product's first), `upstream` = redirect |
-proxy (outside providers; default YCGS_UPSTREAM_MODE, else redirect).
+proxy (outside providers; default YCGS_UPSTREAM_MODE, else redirect; a
+provider may fix it, e.g. basemaps always redirect), `pixel_selection`
+(first | median | mean: how a time window's scenes are combined),
+`max_cloud_cover` (Landsat) and `api_key` (Planet).
 
 Tiles and maps are rendered server side, either by an outside service
 (Planetary Computer, Esri ImageServer, NASA GIBS) or by this tiler's presets
@@ -46,6 +51,7 @@ TILE_RE = re.compile(
     r"|collections/(?P<tid>[\w-]+)/map/tiles/WebMercatorQuad/(?P<tz>\d+)/(?P<trow>\d+)/(?P<tcol>\d+))$"
 )
 MAP_RE = re.compile(r"^/collections/(?P<id>[\w-]+)/map$")
+TIMES_RE = re.compile(r"^/collections/(?P<id>[\w-]+)/times$")
 CACHE_OK = "public, max-age=86400, s-maxage=31536000"
 CACHE_EMPTY = "public, max-age=86400"
 FORMATS = {"png": "image/png", "webp": "image/webp", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
@@ -97,6 +103,23 @@ def pc_search(body_json: str) -> str:
 
 
 # region resolve
+def check_deployment(p: P.Product) -> None:
+    dep = deployment()
+    if dep and dep != p.deployment:
+        raise P.ProductError(421, f"{p.id} is rendered by the {p.deployment} deployment, not {dep}")
+
+
+def times_target(pid: str, query: dict[str, str]) -> P.Target:
+    """The tiler's list of time steps for a product it renders (`/datasets/{preset}/times`)."""
+    p = P.get(pid)
+    cfg = p.providers.get("tiler")
+    if cfg is None or not p.time.get("step"):
+        raise P.ProductError(404, f"{pid}: no time list here (its time steps come from its provider's catalog)")
+    check_deployment(p)
+    params = tuple((k, query[k]) for k in ("start", "end") if query.get(k))
+    return P.Target("tiler", path=f"/datasets/{cfg['preset']}/times", params=params)
+
+
 def resolve(pid: str, kind: str, z: int | None, x: int | None, y: int | None, query: dict[str, str], bbox=None,
             width: int = P.TILE, height: int = P.TILE, fmt: str = "png") -> P.Target | None:
     """What renders this tile or map; None when it is outside the product's coverage."""
@@ -104,18 +127,21 @@ def resolve(pid: str, kind: str, z: int | None, x: int | None, y: int | None, qu
     provider = query.get("provider") or p.default_provider
     if provider not in p.providers:
         raise P.ProductError(400, f"{pid}: provider must be one of {', '.join(p.providers)}")
-    cfg = p.providers[provider]
     per = P.period(p, query.get("datetime"))
+    opts = P.Options.from_query(query)
+    cfg = P.variant(p, p.providers[provider], per)
     if kind == "tile":
         bbox = P.tile_bbox(z, x, y)
     if not P.intersects(p, bbox):
         return None
     if provider == "tiler":
-        dep = deployment()
-        if dep and dep != p.deployment:
-            raise P.ProductError(421, f"{pid} is rendered by the {p.deployment} deployment, not {dep}")
+        check_deployment(p)
         where = f"{z}/{x}/{y}" if kind == "tile" else f"{','.join(f'{v:.3f}' for v in bbox)}/{width}x{height}"
-        return P.tiler_target(p, cfg, per, kind, where, fmt)
+        return P.tiler_target(p, cfg, per, kind, where, fmt, opts)
+    if provider == "xyz":
+        if kind != "tile":
+            raise P.ProductError(501, f"{pid}: maps are not available from a tile service; use tiles")
+        return P.xyz_target(p, cfg, per, z, x, y, opts)
     if provider == "esri":
         return P.esri_target(cfg, bbox, width, height, fmt)
     if provider == "gibs":
@@ -123,9 +149,27 @@ def resolve(pid: str, kind: str, z: int | None, x: int | None, y: int | None, qu
     if provider == "pc":
         if kind != "tile":
             raise P.ProductError(501, f"{pid}: maps are not available from Planetary Computer; use tiles")
-        sid = pc_search(json.dumps(P.pc_search_body(cfg, per), sort_keys=True))
-        return P.pc_target(cfg, sid, z, x, y, fmt)
+        sid = pc_search(json.dumps(P.pc_search_body(cfg, per, opts), sort_keys=True))
+        return P.pc_target(cfg, sid, z, x, y, fmt, opts)
     raise P.ProductError(500, f"unknown provider {provider}")
+
+
+def hybrid_applies(pid: str, query: dict[str, str]) -> bool:
+    """Whether pre-generated PMTiles may answer: they are built with the product's default provider and
+    options, so not for another provider, a pixel selection or a cloud cover other than the default."""
+    if "provider" in query or query.get("pixel_selection"):
+        return False
+    if cc := query.get("max_cloud_cover"):
+        try:
+            p = P.get(pid)
+        except P.ProductError:
+            return False
+        default = (p.providers[p.default_provider].get("filters") or {}).get("eo:cloud_cover")
+        try:
+            return default is not None and float(cc) == float(default)
+        except ValueError:
+            return False
+    return True
 
 
 # endregion resolve
@@ -169,11 +213,19 @@ class OGCMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope["path"]
-        t, m = TILE_RE.match(path), MAP_RE.match(path)
-        if not (t or m):
+        t, m, tt = TILE_RE.match(path), MAP_RE.match(path), TIMES_RE.match(path)
+        if not (t or m or tt):
             await self.app(scope, receive, send)
             return
         query = dict(parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True))
+        if tt:
+            try:
+                target = times_target(tt["id"], query)
+            except P.ProductError as e:
+                await _error(send, e.status, e.detail)
+                return
+            await self._tiler(scope, receive, send, target)
+            return
         try:
             if t:
                 pid = t["xid"] or t["tid"]
@@ -181,7 +233,7 @@ class OGCMiddleware:
                 x = int(t["xx"] or t["tcol"])
                 y = int(t["xy"] or t["trow"])
                 fmt = t["xfmt"] or query.get("f", "png")
-                if self.hybrid is not None and "provider" not in query:
+                if self.hybrid is not None and hybrid_applies(pid, query):
                     hit = await self.hybrid.tile(pid, z, x, y, query)
                     if hit is not None:
                         body, ctype = hit
@@ -196,7 +248,7 @@ class OGCMiddleware:
                     lambda: resolve(pid, "map", None, None, None, query, bbox=bbox, width=width, height=height, fmt=fmt))
             if fmt not in FORMATS:
                 raise P.ProductError(400, f"f must be one of {', '.join(FORMATS)}")
-            mode = upstream_mode(query)
+            mode = upstream_mode(query) if target is None or target.upstream is None else target.upstream
         except P.ProductError as e:
             await _error(send, e.status, e.detail)
             return
@@ -289,6 +341,7 @@ def _collection(base: str, p: P.Product) -> dict:
         "defaultProvider": p.default_provider,
         "minZoom": p.min_zoom,
         "maxZoom": p.max_zoom,
+        "tileSize": p.tile_size,
         "extent": {"spatial": {"bbox": [bbox], "crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84"},
                    "temporal": temporal},
         "links": _links(base, p.id),
@@ -352,7 +405,7 @@ def tileset(pid: str, request: Request):
         "crs": "http://www.opengis.net/def/crs/EPSG/0/3857",
         "tileMatrixSetURI": "http://www.opengis.net/def/tilematrixset/OGC/1.0/WebMercatorQuad",
         "tileMatrixSetLimits": [{"tileMatrix": str(z)} for z in range(max(p.max_zoom, 0) + 1)],
-        "tileSize": P.TILE,
+        "tileSize": p.tile_size,
         "links": [{
             "rel": "item", "type": "image/png", "templated": True,
             "href": f"{base}/collections/{pid}/map/tiles/WebMercatorQuad/{{tileMatrix}}/{{tileRow}}/{{tileCol}}",
