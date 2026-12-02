@@ -47,15 +47,25 @@ locals {
 
 # region viewer-host
 # Pass the viewer's Host on (API Gateway needs its own Host header), so URLs
-# the app builds (TileJSON) point at CloudFront.
+# the app builds (TileJSON) point at CloudFront. With the OGC API, a browser
+# opening the root (Accept: text/html) is sent to the documentation (/docs);
+# other clients get the JSON landing page. Done here, before the cache, so
+# the cache key needs no Accept header.
 resource "aws_cloudfront_function" "viewer_host" {
   name    = "${var.name}-viewer-host"
   runtime = "cloudfront-js-2.0"
-  comment = "Copy Host to X-YCGS-Host"
+  comment = "Copy Host to X-YCGS-Host; browsers on / to /docs"
   publish = true
   code    = <<-EOT
     function handler(event) {
       var request = event.request;
+      %{if var.ogc~}
+      var accept = request.headers.accept;
+      if (request.uri === '/' && accept && accept.value.indexOf('text/html') !== -1) {
+        return { statusCode: 302, statusDescription: 'Found',
+                 headers: { location: { value: '/docs' }, 'cache-control': { value: 'max-age=300' } } };
+      }
+      %{endif~}
       request.headers['x-ycgs-host'] = { value: request.headers.host.value };
       return request;
     }

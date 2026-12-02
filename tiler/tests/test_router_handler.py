@@ -62,6 +62,13 @@ def test_everything_else_goes_to_the_tiler(router):
     assert fake.events[0][1]["rawPath"] == "/datasets/goes19-lst"
 
 
+def test_router_serves_the_documentation(router):
+    c, fake = router
+    assert c.get("/openapi.json").json()["openapi"] == "3.1.0"
+    assert "Scalar.createApiReference" in c.get("/docs").text
+    assert not fake.events  # answered by the router, no tiler Invoke
+
+
 def test_router_imports_nothing_heavy():
     code = ("import sys, os; os.environ['YCGS_TILER_FUNCTION']='x'; import ycgs_titiler.router_handler; "
             "print(sorted(m for m in ('rasterio','xarray','numpy','pandas','titiler','rio_tiler') if m in sys.modules))")

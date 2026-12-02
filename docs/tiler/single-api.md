@@ -9,6 +9,10 @@ GET /collections                       # every map, its zoom range, tile size, d
 GET /collections/{collection}/times    # time steps of a product this tiler renders (ERA5-Land)
 ```
 
+Opening the API's URL in a browser shows its documentation (`/docs`,
+[Scalar](https://scalar.com) over the OpenAPI 3.1 description at
+`/openapi.json`); see [Documentation](#documentation) below.
+
 Whoever renders the tile, the browser gets an image: rendered by this
 tiler's presets, fetched from an outside service (Planetary Computer, Esri
 ImageServers, NASA GIBS) and cached, read from pre-generated PMTiles, or a
@@ -72,6 +76,22 @@ the wrong region, `4xx`/`5xx` JSON errors otherwise.
   CMR, Planet, fixed lists); ERA5-Land's, which the browser read from the
   Zarr store, comes from `/collections/era5-t2m/times` (the preset's
   `/datasets/era5-land-t2m/times`).
+
+### Documentation <Badge type="tip" text="standard" />
+
+The public API is described in **OpenAPI 3.1** (`ogc/openapi.py`, served
+at `/openapi.json`), written by hand for what a map client uses (tiles,
+maps, collections, time steps); titiler's own, much larger description of
+its internal routes stays at `/api` (`/api.html`). The collection list,
+zooms and time steps come from `products.yaml`, so they cannot drift; a
+test validates the document. `/docs` renders it with Scalar (pinned in
+`SCALAR_VERSION`, loaded from jsDelivr): try-it requests with tile
+previews and code samples. The landing page (`/`, OGC API - Common) links
+both as `service-desc` and `service-doc`; CloudFront's viewer-request
+function answers a browser's `GET /` (`Accept: text/html`) with a redirect
+to `/docs` before the cache, so scripts still get the JSON landing page.
+Swagger UI or ReDoc would render the same document if Scalar ever has to
+go.
 
 ### Rendering differences <Badge type="warning" text="decision" />
 

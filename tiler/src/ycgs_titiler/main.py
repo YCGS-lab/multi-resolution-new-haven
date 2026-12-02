@@ -122,6 +122,19 @@ def create_app() -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def landing():
+        if ogc:  # OGC API - Common landing page: the public API (ogc/openapi.py)
+            return {
+                "title": "Bowerbird tile API",
+                "description": "Map tiles for every Bowerbird map. Documentation: /docs (OpenAPI 3.1: /openapi.json).",
+                "links": [
+                    {"rel": "self", "href": "/", "type": "application/json"},
+                    {"rel": "service-desc", "href": "/openapi.json",
+                     "type": "application/vnd.oai.openapi+json;version=3.1", "title": "API description"},
+                    {"rel": "service-doc", "href": "/docs", "type": "text/html", "title": "API documentation"},
+                    {"rel": "conformance", "href": "/conformance", "type": "application/json"},
+                    {"rel": "data", "href": "/collections", "type": "application/json", "title": "Collections"},
+                ],
+            }
         return {
             "title": "YCGS titiler",
             "links": {
@@ -130,7 +143,6 @@ def create_app() -> FastAPI:
                 "xarray": "/xarray",
                 "cog": "/cog",
                 "cmr": "/cmr/api.html",
-                **({"collections": "/collections", "conformance": "/conformance"} if ogc else {}),
             },
         }
 

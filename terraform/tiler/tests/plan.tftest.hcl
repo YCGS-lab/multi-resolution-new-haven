@@ -367,6 +367,17 @@ run "single_api" {
   }
 }
 
+run "browsers_on_root_see_the_docs" {
+  command = plan
+  variables {
+    ogc = true
+  }
+  assert {
+    condition     = strcontains(aws_cloudfront_function.viewer_host.code, "'/docs'")
+    error_message = "With the OGC API, browsers opening / are sent to /docs"
+  }
+}
+
 run "router_needs_ogc" {
   command = plan
   variables {

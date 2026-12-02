@@ -41,7 +41,7 @@ origin check, CORS open, no CMR.
 - **Tiling schemes and colormaps:** titiler's standard routers.
 - **`/cmr`:** mounted only with the `cmr` feature. Without Earthdata
   credentials, a stub that always answers 503 is mounted instead.
-- **`/healthz`** (region and features) and a landing JSON at `/`.
+- **`/healthz`** (region and features) and a landing JSON at `/` (with the `ogc` feature, an OGC API landing page linking the public API's documentation: [One API for every map](/tiler/single-api#documentation)).
 
 ::: warning Design decision: a 503 stub instead of failing startup
 titiler-cmr's settings require an Earthdata username and password at

@@ -38,10 +38,12 @@ from urllib.parse import parse_qsl, urlencode
 import anyio
 import httpx
 from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .. import lookups
+from . import openapi
 from . import products as P
 
 logger = logging.getLogger(__name__)
@@ -354,6 +356,19 @@ def _collection(base: str, p: P.Product) -> dict:
 
 def _base(request: Request) -> str:
     return str(request.base_url).rstrip("/")
+
+
+@router.get("/openapi.json", include_in_schema=False)
+def openapi_json():
+    """The public API's description (OpenAPI 3.1, ogc/openapi.py); titiler's own is at /api."""
+    return JSONResponse(openapi.spec(), media_type="application/vnd.oai.openapi+json;version=3.1",
+                        headers={"cache-control": "public, max-age=300"})
+
+
+@router.get("/docs", include_in_schema=False)
+def docs():
+    """Its HTML view (Scalar): where CloudFront sends browsers that open the API's root."""
+    return HTMLResponse(openapi.docs_html(), headers={"cache-control": "public, max-age=300"})
 
 
 @router.get("/conformance", tags=["OGC API"])

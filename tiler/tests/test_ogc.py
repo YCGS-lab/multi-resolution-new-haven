@@ -214,3 +214,22 @@ def test_pmtiles_only_for_default_options():
     assert not R.hybrid_applies("landsat-truecolor", {"max_cloud_cover": "50"})
     assert not R.hybrid_applies("landsat-truecolor", {"pixel_selection": "median"})
     assert not R.hybrid_applies("smap-rootzone", {"provider": "gibs"})
+
+
+def test_api_documentation(client):
+    from openapi_spec_validator import validate
+
+    from ycgs_titiler.ogc import openapi
+
+    r = client.get("/openapi.json")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.oai.openapi+json")
+    spec = r.json()
+    validate(spec)  # OpenAPI 3.1
+    cid = spec["paths"]["/xyz/{collectionId}/{z}/{x}/{y}.png"]["get"]["parameters"][0]["schema"]
+    assert cid["enum"] == list(P.products())  # follows products.yaml
+    docs = client.get("/docs")
+    assert docs.status_code == 200 and "text/html" in docs.headers["content-type"]
+    assert f"@scalar/api-reference@{openapi.SCALAR_VERSION}" in docs.text and '"/openapi.json"' in docs.text
+    links = {link["rel"]: link["href"] for link in client.get("/").json()["links"]}
+    assert links["service-desc"] == "/openapi.json" and links["service-doc"] == "/docs"
+    assert links["data"] == "/collections"
