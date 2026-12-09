@@ -1,5 +1,4 @@
 """Put data onto a view's pixel grid and write data-only + labeled figures.
-
 Typical use:
 
     grid = render.reproject_to_view(arr, transform, crs, view)   # NaN = nodata

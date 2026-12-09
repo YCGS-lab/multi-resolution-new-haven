@@ -236,6 +236,8 @@ def arcgis_source(
     scale: float = 1.0,
     nodata: float | None = None,
     variants: dict[str, dict] | None = None,
+    exports: dict[str, dict] | None = None,
+    max_image: int | None = None,
 ) -> dict:
     """An ArcGIS ImageServer, read through exportImage for each website tile.
 
@@ -247,6 +249,10 @@ def arcgis_source(
     variants: per timestep (a key of the product's time list, e.g. "2019"), the
               fields that differ for that timestep, e.g. another service URL:
               {"2019": arcgis_variant(url, native_m, band_ids=...)}.
+    exports: extra values the website's Plan mode can export (export.js), by id:
+             {"slope_deg": dict(label="Slope (degrees)", raster_function="Slope Degrees")},
+             each a server-side raster function of the service.
+    max_image: the service's maxImageWidth / maxImageHeight (export size limit).
     """
     s = dict(type="arcgis", url=url.rstrip("/"), raw=raw, res=native_m * EXTENT_VIEW.merc_scale, pixel_m=native_m)
     if raw:
@@ -257,6 +263,10 @@ def arcgis_source(
         s["band_ids"] = band_ids
     if variants:
         s["variants"] = variants
+    if exports:
+        s["exports"] = exports
+    if max_image:
+        s["max_image"] = max_image
     return s
 
 
@@ -575,6 +585,7 @@ def tiler_source(
     time_param: str | None = "instant",
     derive: dict[str, str] | None = None,
     service: str = "tiler",
+    native_grid: dict | None = None,
 ) -> dict:
     """A dataset preset of this repository's tiler (tiler/, deployed with
     terraform/tiler next to the data in AWS): raw values of the preset's `raw`
@@ -585,6 +596,8 @@ def tiler_source(
     "interval" (start/end: the granules of that window) or None (static).
     `derive` adds bands computed from them (name -> JS expression, e.g.
     "DQF <= 1 ? LST - 273.15 : NaN"). The website calls env.json's `service`.
+    `native_grid` (e.g. {"crs": "EPSG:4326", "res": 0.05}): the source's own
+    regular grid, so Plan mode exports (export.js) its cells as they are.
     """
     s = dict(
         type="tiler",
@@ -598,6 +611,8 @@ def tiler_source(
     )
     if derive:
         s["derive"] = derive
+    if native_grid:
+        s["native_grid"] = native_grid
     return s
 # endregion tiler-source
 

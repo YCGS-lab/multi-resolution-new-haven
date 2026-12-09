@@ -24,7 +24,18 @@ NATIVE = "~1 m lidar-derived (best available)"
 
 
 def main():
-    sources = {"dem": web.arcgis_source(SERVICE, native_m=1.0, bands=["elevation"], raw=True, nodata=-9999)}
+    sources = {
+        "dem": web.arcgis_source(
+            SERVICE,
+            native_m=1.0,
+            bands=["elevation"],
+            raw=True,
+            nodata=-9999,
+            # Plan mode's export (website/js/export.js): slope from the service's own raster function
+            exports={"slope_deg": dict(label="Slope (degrees)", raster_function="Slope Degrees")},
+            max_image=8000,
+        )
+    }
     norm = Normalize(*styles.ELEVATION_RANGE["greater"])
     products = {
         "elevation": web.product(
