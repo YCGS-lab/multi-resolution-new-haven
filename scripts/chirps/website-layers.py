@@ -30,7 +30,9 @@ NATIVE_M = 0.05 * 111320 * math.cos(math.radians(web.EXTENT_VIEW.lat))
 
 def main():
     # region chirps-live-source
-    sources = {"precip": web.tiler_source("chirps-daily", ["precip"], native_m=NATIVE_M)}
+    sources = {"precip": web.tiler_source(
+            "chirps-daily", ["precip"], native_m=NATIVE_M, native_grid={"crs": "EPSG:4326", "res": 0.05}
+        )}
     meta = dict(
         time=web.time_spec("day", web.avail_range("day", "2000-01-01", latency_hours=45 * 24), label="Day", widget="calendar"),
         requires=web.requires_cloud("Climate Hazards Center COGs without CORS headers, read by a tiler", "tiler"),

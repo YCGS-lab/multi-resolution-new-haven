@@ -2377,3 +2377,82 @@ body.grid-active .tc-advanced {
 .ek-failed {
   background: repeating-linear-gradient(-45deg, rgba(190, 30, 30, 0.85) 0 2px, rgba(190, 30, 30, 0.12) 2px 8px);
 }
+
+/* ---------- Learn / Plan mode (mode.js) ---------- */
+
+/* On the blue header: outlined in white, the selected mode filled white */
+.use-switch {
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.use-switch button {
+  background: transparent;
+  color: #fff;
+}
+
+.use-switch button + button {
+  border-left-color: rgba(255, 255, 255, 0.7);
+}
+
+.use-switch button[aria-checked="true"] {
+  background: #fff;
+  color: var(--yale-blue);
+}
+
+.mode-panel:empty {
+  display: none;
+}
+
+.mode-panel {
+  margin-top: 12px;
+  padding: 12px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  max-width: 70rem;
+}
+
+.use-plan .mode-panel {
+  border-left-color: var(--b);
+}
+
+.mode-panel h2 {
+  margin: 0 0 8px;
+  font: 500 1rem var(--sans);
+}
+
+.mode-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+}
+
+.mode-facts > div {
+  display: contents;
+}
+
+.mode-facts dt {
+  color: var(--muted);
+}
+
+.mode-facts dd {
+  margin: 0;
+}
+
+.learn-fit,
+.export-notes,
+.export-help,
+.export-service {
+  max-width: 60rem;
+}
+
+.mode-panel code {
+  font-size: 0.85em;
+  word-break: break-all;
+}
+
+.export-status {
+  margin-left: 8px;
+  color: var(--muted);
+}

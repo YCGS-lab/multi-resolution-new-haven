@@ -31,6 +31,11 @@
           </div>
         </nav>
         <div class="header-options">
+          <!-- Learn / Plan mode (mode.js) -->
+          <div class="segmented use-switch" id="use-switch" role="radiogroup" aria-label="Mode">
+            <button type="button" data-use="learn" role="radio" aria-checked="true" title="Learn: what each dataset's resolution means for the area in view">Learn</button>
+            <button type="button" data-use="plan" role="radio" aria-checked="false" tabindex="-1" title="Plan: export the area in view as a GeoTIFF for ArcGIS">Plan</button>
+          </div>
           <!-- Place search: the selected location (location.js) -->
           <div class="place-search" id="place-search"></div>
           <!-- Tools tied to a location (e.g. ICESat-2 profiles for Greater New Haven) -->
@@ -95,6 +100,8 @@
         <!-- #endregion map-frame-markup -->
         </div>
         <div class="viewer-legends"></div>
+        <!-- Learn: resolution notes; Plan: export (mode.js) -->
+        <div class="mode-panel" id="mode-panel"></div>
       </section>
 
       <!-- Grid of synchronized images -->

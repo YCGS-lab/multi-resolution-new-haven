@@ -6,6 +6,7 @@ import { Grid } from "./grid.js";
 import { fitLatitudeAxis } from "./mapview.js";
 import { Icesat2 } from "./icesat2.js";
 import { Place, SearchBox, TOOLS, ToolsMenu } from "./location.js";
+import { ModePanel, ModeSwitch } from "./mode.js";
 import { isOpen } from "./picker.js";
 import { decodeSel, encodeSel } from "./slot.js";
 import { calendarOpen } from "./timecontrol.js";
@@ -58,7 +59,11 @@ async function main() {
   const grid = new Grid(document.getElementById("grid"), catalog, place);
   const animation = new Animation(document.getElementById("animation"), catalog, place);
   const icesat2 = new Icesat2(document.getElementById("icesat2"), catalog);
-  window.app = { catalog, place, viewer, grid, animation, icesat2 }; // for debugging from the console
+  // Learn / Plan mode and its panel under the viewer (mode.js).
+  const modes = new ModeSwitch(document.getElementById("use-switch"));
+  const modePanel = new ModePanel(document.getElementById("mode-panel"), catalog, viewer, modes);
+  modes.set(params.get("use"));
+  window.app = { catalog, place, viewer, grid, animation, icesat2, modes, modePanel }; // for debugging from the console
   // #region cog-opened
   // COG layers join the maps once their headers are read.
   onCogOpened(() => {
@@ -194,6 +199,7 @@ async function main() {
   function saveState() {
     const p = new URLSearchParams();
     if (tab !== "viewer") p.set("tab", tab);
+    if (modes.current !== "learn") p.set("use", modes.current);
     const v = viewer.state;
     p.set("a", encodeSel(catalog, v.a));
     if (v.b) {
@@ -219,7 +225,14 @@ async function main() {
       history.replaceState(null, "", `#${hash}`);
     }
   }
-  viewer.onChange = saveState;
+  viewer.onChange = () => {
+    saveState();
+    modePanel.update();
+  };
+  modes.onChange = () => {
+    saveState();
+    modePanel.render(true);
+  };
   grid.onChange = saveState;
   animation.onChange = saveState;
   icesat2.onChange = saveState;
