@@ -3,10 +3,12 @@ import { loadCatalog } from "./catalog.js";
 import { initCredentialsDialog, loadEnv, onCredentialsChange } from "./env.js";
 import { Grid } from "./grid.js";
 import { fitLatitudeAxis } from "./mapview.js";
-import { Place, SearchBox } from "./location.js";
+import { DISPLAYS, Place, PlaceControls, SearchBox } from "./location.js";
 import { isOpen } from "./picker.js";
 import { decodeSel, encodeSel } from "./slot.js";
+import { colorEditorOpen } from "./colors-ui.js";
 import { calendarOpen } from "./timecontrol.js";
+import { onTzChange, setTzMode, tzMode } from "./tz.js";
 import { Viewer } from "./viewer.js";
 
 // Skip link: focus the main content without touching the URL's hash (the app's state).
@@ -50,6 +52,9 @@ async function main() {
   const params = new URLSearchParams(location.hash.slice(1));
   const place = new Place(catalog);
   place.current = place.decode(params.get("loc"));
+  if (DISPLAYS.includes(params.get("pd"))) place.display = params.get("pd");
+  // times of day in UTC or local time (a link without tz= keeps this browser's setting)
+  if (params.get("tz") === "local" || params.get("tz") === "utc") setTzMode(params.get("tz"));
 
   fitLatitudeAxis();
   const viewer = new Viewer(document.getElementById("viewer"), catalog, place);
@@ -72,6 +77,7 @@ async function main() {
   if (!a.id) Object.assign(a, decodeSel(catalog, defaultImage(catalog)));
   viewer.setSel("a", a);
   if (params.get("mode")) viewer.setMode(params.get("mode"));
+  if (params.get("cs") === "0") viewer.setSyncColors(false);
   if (params.get("b")) {
     viewer.setSel("b", decodeSel(catalog, params.get("b")));
     viewer.setCompare(true);
@@ -85,7 +91,11 @@ async function main() {
         .map((s) => decodeSel(catalog, s)),
     });
   }
-  if (params.get("anim")) animation.restore(params.get("anim"), params.get("from"), params.get("to"));
+  if (params.get("anim")) {
+    // "<id>[;cm=...;cr=...]": the image and its colors (slot.js encodeSel)
+    const as = decodeSel(catalog, params.get("anim"));
+    animation.restore(as.id, params.get("from"), params.get("to"), as.c);
+  }
   // #endregion url-restore
 
   // ----- tabs -----------------------------------------------------------
@@ -136,11 +146,27 @@ async function main() {
   new SearchBox(document.getElementById("place-search"), place, {
     near: () => centerOf(tab === "grid" ? grid.bounds : tab === "animation" ? animation.bounds : viewer.bounds),
   });
-  // A new place: every map goes there.
-  place.onChange(() => {
+  // A new place, or "Go to place": every map goes there.
+  const goToPlace = () => {
     viewer.reset();
     grid.reset();
     animation.reset();
+  };
+  place.onChange(() => {
+    goToPlace();
+    saveState();
+  });
+  new PlaceControls(document.getElementById("place-controls"), place, { onRecenter: goToPlace });
+  // Dot, box or hidden: the maps redraw where they are.
+  place.onDisplayChange(() => {
+    viewer.update();
+    grid.update();
+    animation.update();
+    saveState();
+  });
+  // UTC or local time: every time label and control (as if each image's selection changed)
+  onTzChange(() => {
+    for (const s of [viewer.slots.a, viewer.slots.b, ...grid.slots.map((g) => g.ts), animation.slot]) s?.onChange?.();
     saveState();
   });
 
@@ -150,7 +176,7 @@ async function main() {
     // Only while the open tab's panel or its map has focus, not page-wide (WCAG 2.1.4); never while
     // typing, or on a control with its own use for the key (Space presses a button, arrows move a
     // slider; on a map, arrows pan it).
-    if (e.ctrlKey || e.metaKey || e.altKey || isOpen() || calendarOpen() || !(e.target instanceof Element)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || isOpen() || calendarOpen() || colorEditorOpen() || !(e.target instanceof Element)) return;
     const panel = document.getElementById(tab);
     const onMap = e.target.matches("canvas") && !e.key.startsWith("Arrow");
     const inPanel = panel.contains(e.target) || e.target.id === "main" || (tab === "grid" && !!e.target.closest("#grid-deck"));
@@ -180,6 +206,7 @@ async function main() {
     if (v.b) {
       p.set("b", encodeSel(catalog, v.b));
       p.set("mode", v.mode);
+      if (!v.syncColors) p.set("cs", "0");
     }
     const g = grid.state;
     if (g.slots.some((s) => s?.id)) {
@@ -188,11 +215,13 @@ async function main() {
     }
     const an = animation.state;
     if (an.id) {
-      p.set("anim", an.id);
+      p.set("anim", encodeSel(catalog, { id: an.id, auto: true, o: {}, f: {}, c: an.c }));
       if (an.from) p.set("from", an.from);
       if (an.to) p.set("to", an.to);
     }
     if (place.current?.id !== "new-haven") p.set("loc", place.encode());
+    if (place.display !== "dot") p.set("pd", place.display);
+    if (tzMode() === "local") p.set("tz", "local");
     const hash = p.toString();
     if (hash !== lastHash) {
       lastHash = hash;
